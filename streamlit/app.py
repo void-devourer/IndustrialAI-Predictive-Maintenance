@@ -79,6 +79,41 @@ with st.sidebar:
     )
 
 # ==========================================================
+# API CONFIG & LIVE THRESHOLDS
+# ==========================================================
+
+API_URL = os.getenv(
+    "API_URL",
+    "https://industrialai-predictive-maintenance.onrender.com"
+)
+API_KEY = os.getenv("API_KEY", "").strip()
+HEADERS = {"X-API-Key": API_KEY} if API_KEY else {}
+
+DEFAULT_THRESHOLDS = {
+    "power": 7282.0,
+    "temp_difference": 9.4,
+    "wear_progression": 7187.0,
+}
+
+
+@st.cache_data(ttl=300)
+def fetch_thresholds(api_url: str, api_key: str) -> dict:
+    headers = {"X-API-Key": api_key} if api_key else {}
+    try:
+        resp = requests.get(f"{api_url}/config", headers=headers, timeout=10)
+        resp.raise_for_status()
+        data = resp.json().get("thresholds", {})
+        return {**DEFAULT_THRESHOLDS, **data}
+    except Exception:
+        return DEFAULT_THRESHOLDS.copy()
+
+
+THRESHOLDS = fetch_thresholds(API_URL, API_KEY)
+POWER_THRESHOLD = THRESHOLDS["power"]
+TEMP_DIFF_THRESHOLD = THRESHOLDS["temp_difference"]
+WEAR_THRESHOLD = THRESHOLDS["wear_progression"]
+
+# ==========================================================
 # LIVE PHYSICS CALCULATIONS
 # ==========================================================
 
@@ -101,7 +136,7 @@ with metric1:
     st.metric(
         "⚡ Power Output",
         f"{power_watts:.0f} W",
-        "🟢 Normal" if power_watts <= 7282 else "🔴 High"
+        "🟢 Normal" if power_watts <= POWER_THRESHOLD else "🔴 High"
     )
 
 with metric2:
@@ -109,7 +144,7 @@ with metric2:
     st.metric(
         "🌡 Temperature Difference",
         f"{temp_difference:.1f} K",
-        "🟢 Normal" if temp_difference >= 9.4 else "🟠 Cooling Risk"
+        "🟢 Normal" if temp_difference >= TEMP_DIFF_THRESHOLD else "🟠 Cooling Risk"
     )
 
 with metric3:
@@ -117,7 +152,7 @@ with metric3:
     st.metric(
         "🔧 Wear Progression",
         f"{wear_progression:.0f}",
-        "🟢 Normal" if wear_progression <= 7187 else "🔴 High"
+        "🟢 Normal" if wear_progression <= WEAR_THRESHOLD else "🔴 High"
     )
 
 st.markdown("---")
@@ -159,10 +194,6 @@ st.markdown("---")
 # ==========================================================
 # API CALL
 # ==========================================================
-API_URL = os.getenv(
-    "API_URL",
-    "https://industrialai-predictive-maintenance.onrender.com"
-)
 
 if predict_button:
 
@@ -171,6 +202,8 @@ if predict_button:
         response = requests.post(
 
             f"{API_URL}/predict",
+
+            headers=HEADERS,
 
             json={
 
@@ -252,7 +285,7 @@ if predict_button:
 
         summary = []
 
-        if power_watts > 7282:
+        if power_watts > POWER_THRESHOLD:
             summary.append(
                 "⚠ High mechanical power output detected. Energy consumption and mechanical loading are elevated."
             )
@@ -261,7 +294,7 @@ if predict_button:
                 "✅ Power output is operating within the learned safe region."
             )
 
-        if temp_difference < 9.4:
+        if temp_difference < TEMP_DIFF_THRESHOLD:
             summary.append(
                 "⚠ Temperature difference indicates reduced cooling efficiency."
             )
@@ -270,7 +303,7 @@ if predict_button:
                 "✅ Cooling performance appears normal."
             )
 
-        if wear_progression > 7187:
+        if wear_progression > WEAR_THRESHOLD:
             summary.append(
                 "⚠ Tool wear progression suggests maintenance should be scheduled soon."
             )
@@ -293,6 +326,18 @@ if predict_button:
 
         for line in summary:
             st.write(line)
+
+        top_risk_factors = result.get("top_risk_factors") or []
+        if top_risk_factors:
+            st.subheader("🔍 Top Feature Contributions (SHAP)")
+            shap_df = pd.DataFrame(top_risk_factors).rename(
+                columns={
+                    "feature": "Feature",
+                    "shap_value": "SHAP Value",
+                    "impact": "Impact",
+                }
+            )
+            st.dataframe(shap_df, hide_index=True, use_container_width=True)
 
         st.markdown("---")
 
@@ -375,6 +420,8 @@ st.header("📊 Prediction History")
 try:
     response = requests.get(
         f"{API_URL}/history",
+        headers=HEADERS,
+        params={"limit": 100},
         timeout=30
     )
 
@@ -450,7 +497,7 @@ try:
 
         st.dataframe(
             display_df,
-            width="stretch",
+            use_container_width=True,
             hide_index=True
         )
 

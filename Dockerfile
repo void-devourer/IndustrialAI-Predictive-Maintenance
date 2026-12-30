@@ -4,9 +4,14 @@ WORKDIR /project
 
 COPY requirements.txt .
 
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt \
+    && useradd --create-home --shell /bin/bash appuser
 
 COPY . .
+
+RUN chown -R appuser:appuser /project
+
+USER appuser
 
 EXPOSE 8000
 

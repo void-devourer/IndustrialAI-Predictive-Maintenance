@@ -9,4 +9,8 @@ __pycache__
 venv
 .env
 .venv
+data
+notebooks
+screenshots
+README.md
 notebooks/.ipynb_checkpoints
