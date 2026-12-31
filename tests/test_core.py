@@ -25,10 +25,11 @@ class TestProjectCore(unittest.TestCase):
     def test_all_python_files_compile(self):
         targets = [
             *sorted((ROOT / "app").glob("*.py")),
+            ROOT / "backfill_explanations.py",
             ROOT / "ingest_knowledge.py",
             ROOT / "streamlit" / "app.py",
         ]
-        self.assertGreaterEqual(len(targets), 10)
+        self.assertGreaterEqual(len(targets), 11)
         for path in targets:
             with self.subTest(file=str(path.relative_to(ROOT))):
                 py_compile.compile(str(path), doraise=True)
@@ -44,6 +45,7 @@ class TestProjectCore(unittest.TestCase):
         power = 40.0 * 1500.0 * (math.pi / 30.0)
         self.assertAlmostEqual(power, 6283.1853, places=3)
 
+    @unittest.skipUnless((ROOT / ".env").exists(), "Local .env not present (CI)")
     def test_model_artifact_matches_env_sha256(self):
         env = _load_env_map(ROOT / ".env")
         expected = env.get("MODEL_SHA256", "").lower()
@@ -54,6 +56,7 @@ class TestProjectCore(unittest.TestCase):
         actual = hashlib.sha256(artifact.read_bytes()).hexdigest().lower()
         self.assertEqual(actual, expected)
 
+    @unittest.skipUnless((ROOT / ".env").exists(), "Local .env not present (CI)")
     def test_required_env_keys_present(self):
         env = _load_env_map(ROOT / ".env")
         for key in (
