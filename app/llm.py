@@ -9,7 +9,7 @@ MAX_SNIPPET_CHARS = 1500
 _client = None
 
 
-def _get_client():
+def get_client():
     global _client
     if _client is not None:
         return _client
@@ -20,6 +20,9 @@ def _get_client():
 
     _client = genai.Client(api_key=api_key)
     return _client
+
+
+_get_client = get_client
 
 
 def generate_maintenance_explanation(

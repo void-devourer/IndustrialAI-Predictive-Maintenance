@@ -1,5 +1,6 @@
 import os
 from app.database import get_connection
+from app.llm import get_client
 from app.logger import logger
 
 EMBEDDING_DIM = 768
@@ -8,15 +9,10 @@ RRF_K = 60
 
 
 def get_embedding(text: str) -> list[float] | None:
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        return None
-
     try:
-        from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=api_key)
+        client = get_client()
         response = client.models.embed_content(
             model=EMBEDDING_MODEL,
             contents=text,

@@ -18,11 +18,14 @@ from app.llm import generate_maintenance_explanation
 
 
 API_KEY = os.getenv("API_KEY", "").strip()
+ENV = os.getenv("ENV", "development").strip().lower()
 RATE_LIMIT_REQUESTS = int(os.getenv("RATE_LIMIT_REQUESTS", "30"))
 RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "60"))
 
 _rate_limit_buckets: dict[str, deque[float]] = defaultdict(deque)
 _rate_limit_lock = threading.Lock()
+_last_prune_time = 0.0
+_PRUNE_INTERVAL_SECONDS = 300.0
 
 
 def verify_api_key(x_api_key: str | None = Header(default=None)):
@@ -36,11 +39,21 @@ def verify_api_key(x_api_key: str | None = Header(default=None)):
 
 
 def check_rate_limit(request: Request):
+    global _last_prune_time
     client_ip = request.client.host if request.client else "unknown"
     now = time.monotonic()
     cutoff = now - RATE_LIMIT_WINDOW_SECONDS
 
     with _rate_limit_lock:
+        if now - _last_prune_time >= _PRUNE_INTERVAL_SECONDS:
+            stale_ips = [
+                ip for ip, b in _rate_limit_buckets.items()
+                if not b or b[-1] < cutoff
+            ]
+            for ip in stale_ips:
+                del _rate_limit_buckets[ip]
+            _last_prune_time = now
+
         bucket = _rate_limit_buckets[client_ip]
         while bucket and bucket[0] < cutoff:
             bucket.popleft()
@@ -56,6 +69,8 @@ def check_rate_limit(request: Request):
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     if not API_KEY:
+        if ENV == "production":
+            raise RuntimeError("API_KEY must be set when ENV=production")
         logger.warning("API_KEY is not set; endpoints are running without authentication")
     create_tables()
     yield
@@ -92,15 +107,17 @@ def predict(data: MachineInput):
     result = predict_machine(data)
     physics = result["physics_features"]
 
-    # 2. Build a query from the prediction and machine conditions
-    query = (
-        f"{result['prediction']} "
-        f"{result['risk_level']} "
-        f"torque "
-        f"rotational speed "
-        f"tool wear "
-        f"temperature"
-    )
+    # 2. Build a dynamic query from SHAP risk factors and triggered actions
+    query_parts = [result["prediction"], result["risk_level"]]
+    for factor in result.get("top_risk_factors") or []:
+        if factor.get("impact") == "increases_risk":
+            query_parts.append(factor["feature"].replace("_", " "))
+    for action in result.get("recommended_actions") or []:
+        if "normal operating conditions" not in action.lower():
+            query_parts.append(action)
+    if len(query_parts) <= 2:
+        query_parts.append("torque rotational speed tool wear temperature")
+    query = " ".join(query_parts)
 
     # 3. Retrieve relevant maintenance knowledge
     try:

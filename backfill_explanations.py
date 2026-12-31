@@ -1,49 +1,44 @@
-from app.database import get_connection
+from app.database import close_pool, get_connection
+from app.logger import logger
 from app.rag import retrieve_knowledge
 from app.llm import generate_maintenance_explanation
 
 
 def backfill_explanations():
-
-    conn = get_connection()
-    cur = conn.cursor()
-
-    # Find predictions without an AI explanation
-    cur.execute(
-        """
-        SELECT
-            id,
-            machine_type,
-            air_temp,
-            process_temp,
-            rotational_speed,
-            torque,
-            tool_wear,
-            prediction,
-            probability,
-            risk_level
-        FROM predictions
-        WHERE ai_explanation IS NULL
-           OR TRIM(ai_explanation) = ''
-        ORDER BY id ASC
-        """
-    )
-
-    predictions = cur.fetchall()
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    id,
+                    machine_type,
+                    air_temp,
+                    process_temp,
+                    rotational_speed,
+                    torque,
+                    tool_wear,
+                    prediction,
+                    probability,
+                    risk_level
+                FROM predictions
+                WHERE ai_explanation IS NULL
+                   OR TRIM(ai_explanation) = ''
+                ORDER BY id ASC
+                """
+            )
+            predictions = cur.fetchall()
 
     print(f"\nFound {len(predictions)} predictions without explanations.\n")
 
     if not predictions:
         print("Nothing to backfill.")
-        cur.close()
-        conn.close()
+        close_pool()
         return
 
     successful = 0
     failed = 0
 
     for index, row in enumerate(predictions, start=1):
-
         (
             prediction_id,
             machine_type,
@@ -63,21 +58,19 @@ def backfill_explanations():
         )
 
         try:
+            query_parts = [prediction or "", risk_level or ""]
+            if torque and torque > 50:
+                query_parts.append("torque power overload")
+            if tool_wear and tool_wear > 180:
+                query_parts.append("tool wear replacement")
+            if air_temp and process_temp and (process_temp - air_temp) < 10:
+                query_parts.append("cooling temperature dissipation")
+            if len(query_parts) == 2:
+                query_parts.append("torque rotational speed tool wear temperature")
+            query = " ".join(part for part in query_parts if part)
 
-            # Same query used by the live prediction endpoint
-            query = (
-                f"{prediction} "
-                f"{risk_level} "
-                f"torque "
-                f"rotational speed "
-                f"tool wear "
-                f"temperature"
-            )
-
-            # Retrieve maintenance knowledge
             knowledge = retrieve_knowledge(query)
 
-            # Reconstruct machine data
             machine_data = {
                 "air_temp": air_temp,
                 "process_temp": process_temp,
@@ -87,7 +80,6 @@ def backfill_explanations():
                 "machine_type": machine_type,
             }
 
-            # Generate AI explanation
             ai_explanation = generate_maintenance_explanation(
                 prediction=prediction,
                 probability=probability,
@@ -96,37 +88,27 @@ def backfill_explanations():
                 retrieved_knowledge=knowledge,
             )
 
-            # Update existing database row
-            cur.execute(
-                """
-                UPDATE predictions
-                SET ai_explanation = %s
-                WHERE id = %s
-                """,
-                (
-                    ai_explanation,
-                    prediction_id,
-                )
-            )
-
-            conn.commit()
+            with get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        UPDATE predictions
+                        SET ai_explanation = %s
+                        WHERE id = %s
+                        """,
+                        (ai_explanation, prediction_id),
+                    )
+                conn.commit()
 
             successful += 1
-
             print(f"    ✓ Updated prediction ID {prediction_id}")
 
-        except Exception as e:
-
-            conn.rollback()
-
+        except Exception:
             failed += 1
+            logger.exception("Failed backfill for prediction ID %s", prediction_id)
+            print(f"    ✗ Failed prediction ID {prediction_id} (see logs)")
 
-            print(
-                f"    ✗ Failed prediction ID {prediction_id}: {e}"
-            )
-
-    cur.close()
-    conn.close()
+    close_pool()
 
     print("\n========================================")
     print("BACKFILL COMPLETE")
